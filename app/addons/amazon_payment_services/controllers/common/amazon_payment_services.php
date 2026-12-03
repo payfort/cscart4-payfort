@@ -56,6 +56,10 @@ if( $mode == 'applepay_checkout'){
 	if (empty($auth['user_id']))
 		$error = "Please login to buy this product";
 
+	// Only allow this endpoint for an active APS payment method with Apple Pay enabled
+	elseif( !fn_amazon_payment_services_is_apple_pay_enabled($payment_id) )
+		$error = "Apple Pay is not available";
+
 	else {
 
 		$processor_params = (array)unserialize(db_get_field("SELECT processor_params FROM ?:payments WHERE payment_id = ?i",$payment_id));
@@ -127,8 +131,26 @@ if( $mode == 'applepay_checkout'){
 
 	   	$cart['payment_info'] = (array)$params['payment_info'];
 	    
-		   if( !empty($params['order_id']) )
-		    	$cart['order_id'] = (int)$params['order_id'];
+		   // Reuse an existing order only for an Apple Pay retry: the order must belong to
+		   // the logged-in customer, be created in this session and must not be paid or on hold.
+		   if( !empty($params['order_id']) ){
+		   	$req_order_id = (int)$params['order_id'];
+		   	$existing_order = db_get_row("SELECT user_id, status FROM ?:orders WHERE order_id = ?i", $req_order_id);
+		   	$session_order_ids = array_map('intval', isset($auth['order_ids']) ? (array)$auth['order_ids'] : []);
+		   	$locked_statuses = array_merge((array)fn_get_order_paid_statuses(), ['O']);
+
+		   	if( empty($existing_order)
+		   		|| (int)$existing_order['user_id'] !== (int)$auth['user_id']
+		   		|| !in_array($req_order_id, $session_order_ids, true)
+		   		|| in_array($existing_order['status'], $locked_statuses, true)
+		   	){
+		   		header("Content-type: application/json");
+		   		echo json_encode(['success' => false, 'error' => 'Invalid order', 'data' => [], 'extra' => []]);
+		   		exit;
+		   	}
+
+		   	$cart['order_id'] = $req_order_id;
+		   }
 
 		    list($order_id, $process_payment) = fn_place_order($cart, $auth);
 
