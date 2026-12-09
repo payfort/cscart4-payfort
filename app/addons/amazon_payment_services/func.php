@@ -187,6 +187,19 @@ function fn_amazon_payment_services_check_applypay_button($page,$process = true)
    return $show;
 }
 
+// Check that the payment method is an active APS payment with Apple Pay enabled
+function fn_amazon_payment_services_is_apple_pay_enabled($payment_id){
+
+   $payment = db_get_row("SELECT p.status, p.processor_params, pp.processor_script FROM ?:payments p LEFT JOIN ?:payment_processors pp ON pp.processor_id = p.processor_id WHERE p.payment_id = ?i", (int)$payment_id);
+
+   if( empty($payment) || $payment['status'] != 'A' || $payment['processor_script'] != 'aps.php' )
+      return false;
+
+   $aps = new \AmazonPaymentServices\APS((array)unserialize($payment['processor_params']));
+
+   return $aps->loadGateway('apple', null, true) ? true : false;
+}
+
 function fn_amazon_payment_services_handle_response($mode,$order_id,$gateway,$user_id,$response){
 
    $error = false;
@@ -201,7 +214,14 @@ function fn_amazon_payment_services_handle_response($mode,$order_id,$gateway,$us
    if( empty($user_id) && isset($response['merchant_extra2']) )
       $user_id = $response['merchant_extra2'];
 
-   if( empty($order_id) && !empty($response['merchant_reference']) ){
+   $is_tokenization = isset($response['service_command']) && $response['service_command'] === 'TOKENIZATION';
+
+   // A genuine payment response always carries the numeric order id the plugin sent in merchant_extra1.
+   // Only a TOKENIZATION response may be matched to its order by merchant_reference.
+   if( !$is_tokenization && !preg_match('/^[0-9]+$/', (string)$order_id) )
+      $order_id = 0;
+
+   if( empty($order_id) && $is_tokenization && !empty($response['merchant_reference']) ){
       $order = db_get_row("SELECT order_id,user_id,aps_gateway FROM ?:orders WHERE aps_reference = ?s",$response['merchant_reference']);
       if( !empty($order['order_id']) ){
          $order_id = $order['order_id'];
@@ -230,6 +250,19 @@ function fn_amazon_payment_services_handle_response($mode,$order_id,$gateway,$us
 
          if (!empty($order_info['aps_gateway']) && $gateway !== $order_info['aps_gateway']) {
             $error = __("aps_gateway_mismatch");
+
+            if ($mode == 'notify') {
+               echo "Error: " . $error;
+               exit;
+            }
+         }
+
+         // The signed merchant_reference must belong to this order
+         $response_reference = isset($response['merchant_reference']) ? trim((string)$response['merchant_reference']) : '';
+         $order_reference = isset($order_info['aps_reference']) ? trim((string)$order_info['aps_reference']) : '';
+
+         if (!$error && ($order_reference === '' || $response_reference === '' || !hash_equals($order_reference, $response_reference))) {
+            $error = __("aps_invalid_order");
 
             if ($mode == 'notify') {
                echo "Error: " . $error;
