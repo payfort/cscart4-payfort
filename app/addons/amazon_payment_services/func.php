@@ -62,6 +62,24 @@ function fn_amazon_payment_services_prepare_checkout_payment_methods($cart, $aut
 
 function fn_amazon_payment_services_update_payment_pre(&$payment_data, $payment_id, $lang_code, $certificate_file, $certificates_dir, $can_remove_offline_payment_params){
 
+   // Only act on the APS payment method (its processor_params carry the SHA phrases).
+   if( isset($payment_data['processor_params']) && is_array($payment_data['processor_params'])
+       && array_key_exists('request_sha_phrase', $payment_data['processor_params'])
+       && array_key_exists('response_sha_phrase', $payment_data['processor_params']) ){
+
+      $request_phrase  = trim((string)$payment_data['processor_params']['request_sha_phrase']);
+      $response_phrase = trim((string)$payment_data['processor_params']['response_sha_phrase']);
+
+      // Both SHA phrases are mandatory. Refuse to enable the method without them:
+      // an empty response phrase is what allows forged payment responses to be accepted.
+      if( $request_phrase === '' || $response_phrase === '' ){
+         if( isset($payment_data['status']) && $payment_data['status'] == 'A' ){
+            $payment_data['status'] = 'D';
+            fn_set_notification('E', __('error'), __('aps_sha_phrases_required'));
+         }
+      }
+   }
+
    if( isset($payment_data['processor_params']['cc_show_mada_branding']) ){
 
       $gw_certificates = fn_filter_uploaded_data('payment_gw_certi_files');   
