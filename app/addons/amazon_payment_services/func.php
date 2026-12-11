@@ -70,13 +70,12 @@ function fn_amazon_payment_services_update_payment_pre(&$payment_data, $payment_
       $request_phrase  = trim((string)$payment_data['processor_params']['request_sha_phrase']);
       $response_phrase = trim((string)$payment_data['processor_params']['response_sha_phrase']);
 
-      // Both SHA phrases are mandatory. Refuse to enable the method without them:
+      // Both SHA phrases are mandatory. Refuse to keep the method enabled without them:
       // an empty response phrase is what allows forged payment responses to be accepted.
+      // The edit form only posts a status for new methods, so force it here either way.
       if( $request_phrase === '' || $response_phrase === '' ){
-         if( isset($payment_data['status']) && $payment_data['status'] == 'A' ){
-            $payment_data['status'] = 'D';
-            fn_set_notification('E', __('error'), __('aps_sha_phrases_required'));
-         }
+         $payment_data['status'] = 'D';
+         fn_set_notification('E', __('error'), fn_amazon_payment_services_sha_phrases_required_message());
       }
    }
 
@@ -95,6 +94,43 @@ function fn_amazon_payment_services_update_payment_pre(&$payment_data, $payment_
          }
       }
 
+   }
+}
+
+// Error shown when APS is saved or enabled without both SHA phrases. Language
+// variables from the .po file are only imported on a fresh add-on install, so an
+// upgraded store may not have this one yet; fall back to English in that case.
+function fn_amazon_payment_services_sha_phrases_required_message(){
+   $key = 'aps_sha_phrases_required';
+   $text = __($key);
+   if( !is_string($text) || $text === '' || stripos($text, $key) !== false )
+      $text = 'Amazon Payment Services could not be enabled: both the Request SHA Phrase and the Response SHA Phrase are required. The payment method has been left disabled.';
+   return $text;
+}
+
+// Block switching the APS payment method to Active from the payment methods list
+// (status toggle) while either SHA phrase is empty. That path does not run
+// update_payment_pre, so it needs its own check.
+function fn_amazon_payment_services_tools_update_status_before_query(&$params, &$old_status, &$status_data, &$condition){
+
+   if( empty($params['table']) || $params['table'] !== 'payments' || empty($status_data['status']) || $status_data['status'] !== 'A' )
+      return;
+
+   $payment_id = !empty($params['id']) ? (int)$params['id'] : 0;
+   if( !$payment_id )
+      return;
+
+   $payment = db_get_row("SELECT p.processor_params, pp.processor_script FROM ?:payments p LEFT JOIN ?:payment_processors pp ON pp.processor_id = p.processor_id WHERE p.payment_id = ?i", $payment_id);
+   if( empty($payment) || $payment['processor_script'] !== 'aps.php' )
+      return;
+
+   $processor_params = !empty($payment['processor_params']) ? (array)unserialize($payment['processor_params']) : [];
+   $request_phrase  = isset($processor_params['request_sha_phrase'])  ? trim((string)$processor_params['request_sha_phrase'])  : '';
+   $response_phrase = isset($processor_params['response_sha_phrase']) ? trim((string)$processor_params['response_sha_phrase']) : '';
+
+   if( $request_phrase === '' || $response_phrase === '' ){
+      $status_data['status'] = ($old_status === 'A') ? 'D' : $old_status;
+      fn_set_notification('E', __('error'), fn_amazon_payment_services_sha_phrases_required_message());
    }
 }
 
