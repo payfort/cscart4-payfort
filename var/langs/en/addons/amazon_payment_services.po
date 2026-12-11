@@ -84,6 +84,10 @@ msgctxt "Languages::aps_response_sha_phrase"
 msgid "Response SHA Phrase"
 msgstr "Response SHA Phrase"
 
+msgctxt "Languages::aps_sha_phrases_required"
+msgid "Amazon Payment Services could not be enabled: both the Request SHA Phrase and the Response SHA Phrase are required. The payment method has been left disabled."
+msgstr "Amazon Payment Services could not be enabled: both the Request SHA Phrase and the Response SHA Phrase are required. The payment method has been left disabled."
+
 msgctxt "Languages::aps_sandbox_mode"
 msgid "Sandbox Mode"
 msgstr "Sandbox Mode"

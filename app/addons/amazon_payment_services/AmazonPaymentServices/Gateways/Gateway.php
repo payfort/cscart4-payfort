@@ -27,6 +27,16 @@ class Gateway{
 	public $currency = null;
 	public $return_url;
 	public $payment_data = [];
+	// Shopper-supplied payment_data keys that may be copied into the APS request.
+	// Anything not listed (return_url, merchant_reference, access_code,
+	// merchant_identifier, command, amount, currency, ...) is server-controlled and
+	// must never be overridden by the client checkout POST.
+	public $allowedPaymentDataKeys = [
+		'card_number','card_holder_name','card_security_code','expiry_month','expiry_year',
+		'expiry_date','remember_me','token_name','issuer_code','plan_code','installments',
+		'payment_option','phone_number','otp','tenure','interest','total_down_payment',
+		'transaction_id','call_id','status','apple_url','request_data','digital_wallet',
+	];
 	public $post = [];
 	public $isJson = false;
 	public $action;
@@ -221,6 +231,32 @@ class Gateway{
 			: 'https://checkout.payfort.com/FortAPI/paymentPage';
 	}
 
+	// Host that APS legitimately returns in 3ds_url, per environment. Verified from
+	// production/sandbox transaction logs: merchant-facing 3ds_url is always on the
+	// APS checkout host (APS hosts the 3DS step and forwards to the bank ACS itself).
+	public function getAllowed3dsHost(){
+		return $this->sandbox_mode ? 'sbcheckout.payfort.com' : 'checkout.payfort.com';
+	}
+
+	// Defence in depth: only follow a 3ds_url that is https and on the APS checkout
+	// host for this environment. Anything else (other host, http, javascript:, data:,
+	// embedded credentials) is rejected so a forged response cannot drive the redirect.
+	public function isAllowed3dsUrl($url){
+		$url = trim((string)$url);
+		if( $url === '' )
+			return false;
+
+		$parts = parse_url($url);
+		if( $parts === false || empty($parts['scheme']) || empty($parts['host']) )
+			return false;
+		if( strtolower($parts['scheme']) !== 'https' )
+			return false;
+		if( isset($parts['user']) || isset($parts['pass']) )
+			return false;
+
+		return strtolower($parts['host']) === strtolower($this->getAllowed3dsHost());
+	}
+
 	// set return url
 	public function getReturnUrl(){
 		
@@ -311,11 +347,23 @@ class Gateway{
 
 		} elseif ( $resType == 'REDIRECT' && isset($post['3ds_url']) ) {
 
-			if( $this->isJson )
-				echo '<center>'.__("aps_processing").' ...</center><script>window.top.location.href = "'.$post['3ds_url'].'"</script>';
-			else
-				header("Location: ".$post['3ds_url']);
-			exit;
+			// Only redirect to a legitimate APS 3DS URL. A forged/off-allowlist target
+			// (incl. javascript: and other hosts) falls through to the failure path.
+			if( $this->isAllowed3dsUrl($post['3ds_url']) ){
+				if( $this->isJson ){
+					// Encode the URL as a JS string literal so it cannot break out of the
+					// script context (quotes, tags, etc. become \uXXXX escapes).
+					$encoded_url = json_encode($post['3ds_url'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES);
+					echo '<center>'.__("aps_processing").' ...</center><script>window.top.location.href = '.$encoded_url.';</script>';
+				} else {
+					header("Location: ".$post['3ds_url']);
+				}
+				exit;
+			}
+
+			$this->log("Rejected 3ds_url not on APS allowlist",['Order'=>$this->order_id,'Host'=>parse_url(trim((string)$post['3ds_url']),PHP_URL_HOST)]);
+			$order_status = 'F';
+			$res['error'] = __("aps_gateway_no_valid_response");
 
 		} elseif ( $resType == 'ONHOLD' ){
 			$order_status = 'O';
@@ -656,7 +704,7 @@ class Gateway{
 
         if( !empty($this->payment_data) ){
         	foreach($this->payment_data as $key => $value){
-        		if( !empty($value) )
+        		if( !empty($value) && in_array($key, $this->allowedPaymentDataKeys, true) )
         			$params[$key] = trim($value);
         	}
         }      
@@ -763,7 +811,10 @@ class Gateway{
 		$sha_phase = trim( $verify ? $this->config['response_sha_phrase'] : $this->config['request_sha_phrase'] ); 
 
 		if (empty($sha_phase)) {
-			return '##INVALID_EMPTY_SHA_PHRASE##';
+			// Fail closed: never return a constant an attacker could send back as the
+			// signature. A fresh random value can never equal a client-supplied signature,
+			// so an empty SHA phrase always fails verification instead of passing.
+			return 'INVALID_EMPTY_SHA_PHRASE_' . bin2hex(random_bytes(32));
 		}
 
 		$shaString =  $sha_phase . $shaString . $sha_phase;
