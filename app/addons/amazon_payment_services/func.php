@@ -62,6 +62,21 @@ function fn_amazon_payment_services_prepare_checkout_payment_methods($cart, $aut
 
 function fn_amazon_payment_services_update_payment_pre(&$payment_data, $payment_id, $lang_code, $certificate_file, $certificates_dir, $can_remove_offline_payment_params){
 
+   // APS method only.
+   if( isset($payment_data['processor_params']) && is_array($payment_data['processor_params'])
+       && array_key_exists('request_sha_phrase', $payment_data['processor_params'])
+       && array_key_exists('response_sha_phrase', $payment_data['processor_params']) ){
+
+      $request_phrase  = trim((string)$payment_data['processor_params']['request_sha_phrase']);
+      $response_phrase = trim((string)$payment_data['processor_params']['response_sha_phrase']);
+
+      // Both SHA phrases are required to keep the method enabled.
+      if( $request_phrase === '' || $response_phrase === '' ){
+         $payment_data['status'] = 'D';
+         fn_set_notification('E', __('error'), fn_amazon_payment_services_sha_phrases_required_message());
+      }
+   }
+
    if( isset($payment_data['processor_params']['cc_show_mada_branding']) ){
 
       $gw_certificates = fn_filter_uploaded_data('payment_gw_certi_files');   
@@ -77,6 +92,39 @@ function fn_amazon_payment_services_update_payment_pre(&$payment_data, $payment_
          }
       }
 
+   }
+}
+
+// Falls back to English when the language variable is not installed.
+function fn_amazon_payment_services_sha_phrases_required_message(){
+   $key = 'aps_sha_phrases_required';
+   $text = __($key);
+   if( !is_string($text) || $text === '' || stripos($text, $key) !== false )
+      $text = 'Amazon Payment Services could not be enabled: both the Request SHA Phrase and the Response SHA Phrase are required. The payment method has been left disabled.';
+   return $text;
+}
+
+// Block enabling APS from the list while a SHA phrase is blank.
+function fn_amazon_payment_services_tools_update_status_before_query(&$params, &$old_status, &$status_data, &$condition){
+
+   if( empty($params['table']) || $params['table'] !== 'payments' || empty($status_data['status']) || $status_data['status'] !== 'A' )
+      return;
+
+   $payment_id = !empty($params['id']) ? (int)$params['id'] : 0;
+   if( !$payment_id )
+      return;
+
+   $payment = db_get_row("SELECT p.processor_params, pp.processor_script FROM ?:payments p LEFT JOIN ?:payment_processors pp ON pp.processor_id = p.processor_id WHERE p.payment_id = ?i", $payment_id);
+   if( empty($payment) || $payment['processor_script'] !== 'aps.php' )
+      return;
+
+   $processor_params = !empty($payment['processor_params']) ? (array)unserialize($payment['processor_params']) : [];
+   $request_phrase  = isset($processor_params['request_sha_phrase'])  ? trim((string)$processor_params['request_sha_phrase'])  : '';
+   $response_phrase = isset($processor_params['response_sha_phrase']) ? trim((string)$processor_params['response_sha_phrase']) : '';
+
+   if( $request_phrase === '' || $response_phrase === '' ){
+      $status_data['status'] = ($old_status === 'A') ? 'D' : $old_status;
+      fn_set_notification('E', __('error'), fn_amazon_payment_services_sha_phrases_required_message());
    }
 }
 
