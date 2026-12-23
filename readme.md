@@ -7,7 +7,7 @@ We know that payment processing is critical to your business. With this plugin w
 
 
 ## Configuration and User Guide
-You can download the archive [file](/cscart-aps.zip) of the plugin and easily install it via CSCart admin screen.
+Download the latest plugin archive (`cscart-aps_<version>.zip`) from the [Releases page](https://github.com/payfort/cscart4-payfort/releases/latest) and install it via CSCart admin screen.
 CSCart add-on user guide is included in the repository [here](https://github.com/payfort/cscart4-payfort/wiki) 
 
 # Installation
