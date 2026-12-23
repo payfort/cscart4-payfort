@@ -29,7 +29,9 @@ function fn_amazon_payment_services_get_order_info(&$order, $additional_data){
 
 function fn_amazon_payment_services_order_placement_routines( $order_id, $force_notification, $order_info, $_error, $redirect_url, $allow_external_redirect){
    if( !empty($_REQUEST['aps_iframe_redirect']) ){
-      echo '<center>'.__("aps_processing").' ...</center><script>window.top.location.href = "'.fn_url($redirect_url).'"</script>';
+      // Encode as a JS string literal.
+      $encoded_url = json_encode(fn_url($redirect_url), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES);
+      echo '<center>'.__("aps_processing").' ...</center><script>window.top.location.href = '.$encoded_url.';</script>';
       exit;
    }
 }
