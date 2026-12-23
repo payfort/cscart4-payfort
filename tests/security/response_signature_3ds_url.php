@@ -25,7 +25,7 @@ namespace {
     $payments = [];
     function check($ok, $message) { $GLOBALS['assertions']++; if (!$ok) { throw new RuntimeException($message); } }
     function __($key, $params = []) { return $key; }
-    function fn_url($url, ...$args) { return RETURN_URL; }
+    function fn_url($url, ...$args) { return $url === 'payment_notification.aps_return' ? RETURN_URL : 'https://shop.example.invalid/index.php?dispatch=' . $url; }
     function fn_set_notification($type, $title, $message) { $GLOBALS['notifications'][] = [$type, $message]; }
     function db_get_row($sql, ...$args) { return $GLOBALS['payments'][(int)$args[0]] ?? []; }
     function db_get_field($sql, ...$args) { return false; }
@@ -71,6 +71,16 @@ namespace {
         $r = $g->processResponse($post);
         $returned = true;
         echo "\nRETURNED success=" . (empty($r['success']) ? '0' : '1') . "\n";
+        exit(0);
+    }
+
+    // Child process: run the order-placement hook once with a flag and a redirect target.
+    if (($argv[1] ?? '') === 'hookchild') {
+        [$flag, $target] = json_decode(base64_decode($argv[2]), true);
+        if ($flag) { $_REQUEST['aps_iframe_redirect'] = true; }
+        register_shutdown_function(function () { echo "\nEXITED\n"; });
+        fn_amazon_payment_services_order_placement_routines(42, [], [], false, $target, false);
+        echo "\nRETURNED\n";
         exit(0);
     }
 
@@ -175,6 +185,20 @@ namespace {
     check($status['status'] === 'A', 'status toggle on a non-payment table was changed');
     check(strpos(fn_amazon_payment_services_sha_phrases_required_message(), 'aps_sha_phrases_required') === false, 'guard message shows the raw language key');
     echo "PASS guard: blank SHA phrase keeps APS disabled on save and on the list toggle; other methods untouched\n";
+
+    // 7. Order-placement redirect (func.php hook) encodes its target
+    $run = function ($flag, $target) {
+        $arg = base64_encode(json_encode([$flag, $target]));
+        return (string)shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' hookchild ' . escapeshellarg($arg) . ' 2>&1');
+    };
+    $out = $run(false, 'checkout.complete?order_id=7');
+    check(strpos($out, 'RETURNED') !== false && strpos($out, '<script>') === false, 'hook printed a redirect without the iframe flag');
+    $out = $run(true, 'checkout.complete?order_id=7');
+    check(strpos($out, 'EXITED') !== false && strpos($out, 'window.top.location.href = "https://shop.example.invalid/index.php?dispatch=checkout.complete?order_id=7"') !== false, 'hook did not redirect a normal target');
+    $out = $run(true, 'checkout.complete?order_id=7";alert(1)//</script><script>alert(2)</script>');
+    check(strpos($out, '";alert(1)') === false && strpos($out, '</script><script>') === false, 'hook emitted a raw quote or tag from the redirect target');
+    check(strpos($out, '\u0022') !== false && strpos($out, '\u003C') !== false, 'hook did not escape quote/tag characters');
+    echo "PASS order redirect: only runs with the iframe flag; quotes and tags in the target are escaped\n";
 
     echo "OK $assertions assertions\n";
 }
